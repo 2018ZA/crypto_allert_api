@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/trades", tags=["Trades"])
     "",
     response_model=TradesResponse,
     summary="Список сделок (te_trades)",
-    description="Сделки с фильтрами: symbol, status, pnl, period. Пагинация: limit/offset.",
+    description="Сделки с фильтрами: strategy, symbol, status, pnl, period. Пагинация: limit/offset.",
     operation_id="get_trades",
 )
 async def get_trades(
@@ -33,6 +33,10 @@ async def get_trades(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     include_snapshot: bool = Query(False),
+    strategy: Optional[str] = Query(
+        None, pattern="^(s1_score|r1_panic_rebound|all)$",
+        description="тип стратегии; по умолчанию s1_score (Стратегия 1), all = все",
+    ),
     db: AsyncSession = Depends(get_db),
 ) -> TradesResponse:
     try:
@@ -40,6 +44,7 @@ async def get_trades(
             db, symbol=symbol, status=status, pnl=pnl, period=period,
             from_time=from_time, to_time=to_time,
             limit=limit, offset=offset, include_snapshot=include_snapshot,
+            strategy=strategy,
         )
         response.headers["Cache-Control"] = "public, max-age=10"
         return TradesResponse(**data)

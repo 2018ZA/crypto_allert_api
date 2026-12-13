@@ -109,17 +109,20 @@ class TradeItem(BaseModel):
     symbol: str = Field(..., description="Тикер: BTCUSDT")
     secid: Optional[str] = Field(None, description="ArenaGo secid (в crypto_analyzer всегда None)")
     direction: str = Field(..., description="LONG")
+    strategy_id: Optional[int] = Field(None, description="strategy_confs.id")
+    strategy_code: Optional[str] = Field(None, description="strategy_confs.code, напр. s1_score_based | r1_balanced")
+    strategy_type: Optional[str] = Field(None, description="s1_score | r1_panic_rebound")
     status: str = Field(..., description="open | closed")
     open_time: datetime = Field(..., description="Время открытия (UTC)")
     entry_price: float
     quantity: float = Field(..., description="Количество контрактов (float)")
     size_usd: float = Field(..., description="Notional позиции в USD")
-    open_score: float = Field(..., description="overall_score при открытии (-14..+14)")
-    stop_loss: float
-    take_profit: float
+    open_score: Optional[float] = Field(None, description="overall_score при открытии (-14..+14); null у R1")
+    stop_loss: Optional[float] = Field(None, description="null у стратегий без стопа (R1)")
+    take_profit: Optional[float] = Field(None, description="null у стратегий без тейка (R1)")
     close_time: Optional[datetime] = Field(None, description="Время закрытия (UTC), null если открыта")
     exit_price: Optional[float] = None
-    close_reason: Optional[str] = Field(None, description="STOP_LOSS | TAKE_PROFIT | SIGNAL | ...")
+    close_reason: Optional[str] = Field(None, description="STOP_LOSS | TAKE_PROFIT | SIGNAL | TIME_EXIT (R1) | ...")
     close_score: Optional[float] = None
     pnl_pct: Optional[float] = Field(None, description="PnL %, 1.5 = +1.5% (realized)")
     pnl_usd: Optional[float] = None
