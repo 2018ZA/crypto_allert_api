@@ -68,9 +68,31 @@ def _to_aware_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
-def _build_where(*, symbol, status, pnl, from_time, to_time):
+STRATEGY_TYPES = ("s1_score", "r1_panic_rebound")
+DEFAULT_STRATEGY_TYPE = "s1_score"
+
+
+def _normalize_strategy(raw: Optional[str]) -> Optional[str]:
+    """None -> только Стратегия 1 (как было до общих таблиц); 'all' -> все стратегии."""
+    if raw is None:
+        return DEFAULT_STRATEGY_TYPE
+    s = raw.strip().lower()
+    if s == "all":
+        return None
+    if s not in STRATEGY_TYPES:
+        raise ValueError(f"invalid strategy '{raw}', expected one of {list(STRATEGY_TYPES) + ['all']}")
+    return s
+
+
+def _f(x) -> Optional[float]:
+    return float(x) if x is not None else None
+
+
+def _build_where(*, symbol, status, pnl, from_time, to_time, strategy_type=None):
     clauses = ["1=1"]
     params = {}
+    if strategy_type:
+        clauses.append("sc.strategy_type = :strategy_type"); params["strategy_type"] = strategy_type
     if symbol:
         clauses.append("t.symbol = :symbol"); params["symbol"] = symbol
     if status:
@@ -98,6 +120,7 @@ async def get_trades_data(
     limit: int = 100,
     offset: int = 0,
     include_snapshot: bool = False,
+    strategy: Optional[str] = None,
 ) -> Dict[str, Any]:
     if limit < 1 or limit > MAX_LIMIT:
         raise ValueError(f"limit must be in [1, {MAX_LIMIT}]")
@@ -107,6 +130,7 @@ async def get_trades_data(
     sym = _resolve_symbol(symbol) if symbol else None
     st = _normalize_status(status)
     pnl_norm = _normalize_pnl(pnl)
+    strategy_type = _normalize_strategy(strategy)
 
     if pnl_norm is not None and st == "1":
         raise ValueError("pnl filter only applies to closed trades (status='closed')")
@@ -127,13 +151,14 @@ async def get_trades_data(
 
     where_sql, params = _build_where(
         symbol=sym, status=st, pnl=pnl_norm,
-        from_time=from_naive, to_time=to_naive,
+        from_time=from_naive, to_time=to_naive, strategy_type=strategy_type,
     )
 
     snapshot_col = "t.signal_snapshot" if include_snapshot else "NULL::json"
     items_sql = text(f"""
         SELECT
             t.id, t.symbol, t.direction, t.status,
+            t.strategy_id, sc.code AS strategy_code, sc.strategy_type,
             t.open_time, t.entry_price, t.quantity, t.size_usd, t.open_score,
             t.stop_loss, t.take_profit,
             t.close_time, t.exit_price, t.close_reason, t.close_score,
@@ -142,6 +167,7 @@ async def get_trades_data(
             lk.open_time AS current_price_time,
             {snapshot_col} AS signal_snapshot
         FROM te_trades t
+        JOIN strategy_confs sc ON sc.id = t.strategy_id
         LEFT JOIN (
             SELECT DISTINCT ON (symbol) symbol, close_price, open_time
             FROM kline_data
@@ -161,14 +187,17 @@ async def get_trades_data(
             "symbol": r.symbol,
             "secid": None,  # в этой БД нет secid (только symbol)
             "direction": r.direction,
+            "strategy_id": r.strategy_id,
+            "strategy_code": r.strategy_code,
+            "strategy_type": r.strategy_type,
             "status": "open" if r.status == "1" else "closed",
             "open_time": _to_aware_utc(r.open_time),
             "entry_price": float(r.entry_price),
             "quantity": float(r.quantity),
             "size_usd": float(r.size_usd),
-            "open_score": float(r.open_score),
-            "stop_loss": float(r.stop_loss),
-            "take_profit": float(r.take_profit),
+            "open_score": _f(r.open_score),
+            "stop_loss": _f(r.stop_loss),
+            "take_profit": _f(r.take_profit),
             "close_time": _to_aware_utc(r.close_time),
             "exit_price": float(r.exit_price) if r.exit_price is not None else None,
             "close_reason": r.close_reason,
@@ -197,6 +226,7 @@ async def get_trades_data(
             COALESCE(SUM((lk.close_price - t.entry_price) / NULLIF(t.entry_price, 0))
                      FILTER (WHERE t.status = '1' AND lk.close_price IS NOT NULL), 0) AS unrealized_frac
         FROM te_trades t
+        JOIN strategy_confs sc ON sc.id = t.strategy_id
         LEFT JOIN (
             SELECT DISTINCT ON (symbol) symbol, close_price, open_time
             FROM kline_data
@@ -232,6 +262,7 @@ async def get_trades_data(
         "symbol": sym,
         "status": "open" if st == "1" else ("closed" if st == "0" else None),
         "pnl": pnl_norm, "period": period,
+        "strategy": strategy_type or "all",
         "from_time": _to_aware_utc(from_naive),
         "to_time": _to_aware_utc(to_naive),
     }
